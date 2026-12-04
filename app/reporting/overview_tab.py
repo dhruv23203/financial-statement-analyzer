@@ -20,16 +20,17 @@ from app.reporting import glossary, plots, ui
 QUICK_PICKS = ("TCS.NS", "INFY.NS", "RELIANCE.NS", "HDFCBANK.NS", "AAPL", "MSFT", "NVDA",
                "DEMOGOOD")
 PAGES = [
-    ("📈", "Company", "Health", "Is this company financially healthy, and are there "
+    ("query_stats", "Company", "Health", "Is this company financially healthy, and are there "
      "warning signs?"),
-    ("💡", "Quality & Value", "Valuation", "Is the price reasonable? DCF, sensitivity, "
+    ("style", "Discover", "Health", "Swipe through companies and shortlist the interesting ones."),
+    ("sell", "Quality & Value", "Valuation", "Is the price reasonable? DCF, sensitivity, "
      "scenarios, reverse DCF."),
-    ("⚖️", "Compare", "Health", "How does it stack up against chosen peers?"),
-    ("🔎", "Screener", "Data", "Which companies meet my conditions?"),
-    ("🗺️", "Market map", "Data", "How do sectors and companies look side by side?"),
-    ("🩺", "Portfolio", "Risk", "Where is my portfolio concentrated or weak?"),
-    ("🤖", "ML prediction", "Risk", "Could a healthy company slip into losses next year?"),
-    ("📘", "Methodology", "Data", "How is every number calculated - and how reliable is it?"),
+    ("compare_arrows", "Compare", "Health", "How does it stack up against chosen peers?"),
+    ("filter_alt", "Screener", "Data", "Which companies meet my conditions?"),
+    ("grid_view", "Market map", "Data", "How do sectors and companies look side by side?"),
+    ("pie_chart", "Portfolio", "Risk", "Where is my portfolio concentrated or weak?"),
+    ("psychology", "ML prediction", "Risk", "Could a healthy company slip into losses next year?"),
+    ("menu_book", "Methodology", "Data", "How is every number calculated - and how reliable is it?"),
 ]
 AREA_KIND = {"Health": "health", "Valuation": "valuation", "Risk": "risk", "Data": "data"}
 CSS = """<style>
@@ -168,7 +169,7 @@ def distribution_figure(dist: pd.DataFrame) -> go.Figure:
 # ----------------------------------------------------------------------------- render
 def render(summaries: list[dict[str, Any]], selected: str | None,
            freshness: dict[str, Any] | None = None, bands: list[dict] | None = None,
-           extra: Any = None) -> None:
+           extra: Any = None, search: Any = None) -> None:
     _html(CSS)
     universe, n_demo = real_universe(summaries, sample_tickers())
     snap = snapshot(universe)
@@ -185,6 +186,8 @@ def render(summaries: list[dict[str, Any]], selected: str | None,
           '<div class="facts">' + "".join(f"<span>{escape(f)}</span>" for f in facts)
           + "</div></div>")
 
+    if search is not None:
+        search()          # Amazon-style search box
     df = _frame(summaries)
     picks = [t for t in QUICK_PICKS if not df.empty and t in set(df["ticker"])]
     if picks:
@@ -196,7 +199,7 @@ def render(summaries: list[dict[str, Any]], selected: str | None,
 
     _html(ui.section("Where to go", "each page answers one question", kind="data"))
     _html('<div class="fsa-tiles">' + "".join(
-        f'<div class="fsa-tile k-{AREA_KIND[area]}"><div class="t">{icon} {escape(name)}</div>'
+        f'<div class="fsa-tile k-{AREA_KIND[area]}"><div class="t">{ui.icon(icon)}{escape(name)}</div>'
         f'<div class="q">{escape(question)}</div></div>'
         for icon, name, area, question in PAGES) + "</div>")
     st.caption("Section colours: blue = financial health, red = risk, purple = valuation, "
@@ -232,7 +235,7 @@ def render_selected(df: pd.DataFrame, selected: str | None) -> None:
     score = None if pd.isna(row.get("score")) else float(row["score"])
     flags = None if pd.isna(row.get("red_flags_latest")) else int(row["red_flags_latest"])
     _html(ui.section(f"{row.get('name') or selected} at a glance",
-                     f"{selected} · {row.get('sector') or 'sector n/a'} · open the 📈 Company "
+                     f"{selected} · {row.get('sector') or 'sector n/a'} · open the Company "
                      "tab for the full analysis", kind="health"))
     _html(ui.cards([
         ("Health score", "N/A" if score is None else f"{score:.0f}/100",

@@ -38,6 +38,7 @@ def score_bands() -> tuple[tuple[float, str, str], ...]:
 CSS = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400..600,0..1,0&display=block');
 
 /* ---------- design tokens (deep-navy fintech palette) ---------- */
 :root {
@@ -293,8 +294,24 @@ div[data-testid="stMetricValue"] {font-family: var(--fsa-font-display) !importan
 .fsa-tape .item b {font-weight: 600;}
 .fsa-tiptext {font-family: var(--fsa-font-body); font-size: .82rem;}
 .fsa-box li, .fsa-flag .body {color: #c4cdd8;}
+/* ---------- icons (Material Symbols Rounded, the icon set Streamlit itself uses) ---------- */
+.fsa-ico {font-family: 'Material Symbols Rounded' !important; font-weight: normal; font-style: normal;
+  font-size: 1.15em; line-height: 1; display: inline-block; vertical-align: -.2em;
+  letter-spacing: normal; text-transform: none; white-space: nowrap; direction: ltr;
+  -webkit-font-feature-settings: 'liga'; font-feature-settings: 'liga';
+  font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 24;}
+.fsa-kind .fsa-ico {font-size: 1.05em; margin-right: .25rem;}
+.fsa-tile .t .fsa-ico {font-size: 1.25em; margin-right: .3rem; color: #9fb9ff;}
+.stTabs [data-testid="stTab"] [data-testid="stIconMaterial"] {font-size: 1.15rem; margin-right: .1rem;}
+
 @media (max-width: 640px) {
   .fsa-hero h1 {font-size: 1.35rem;} .fsa-price {text-align: left;} .fsa-price .px {font-size: 1.6rem;}
+  .block-container, .stMainBlockContainer {padding-left: .75rem !important;
+    padding-right: .75rem !important; padding-top: 3.9rem !important;}
+  .stTabs [data-testid="stTab"], .stTabs [data-baseweb="tab"] {height: 2.6rem; padding: 0 .7rem;}
+  .stTabs [data-testid="stTab"] p, .stTabs [data-baseweb="tab"] p {font-size: .8rem;}
+  .stMainBlockContainer > .stVerticalBlock > .stTabs > div > [role="tablist"] {top: 3.6rem;}
+  .fsa-section {font-size: 1.05rem;}
 }
 </style>
 """
@@ -417,6 +434,35 @@ SECTION_KINDS = {
     "valuation": ("#ab47bc", "Valuation"), "profitability": ("#26a69a", "Profitability"),
     "growth": ("#ffb300", "Growth"), "data": ("#8b97a8", "Data"),
 }
+# Main navigation (Material icons, like the bottom/top bars of consumer apps).
+TABS = {"overview": ":material/home: Overview", "discover": ":material/style: Discover",
+        "company": ":material/query_stats: Company", "compare": ":material/compare_arrows: Compare",
+        "screen": ":material/filter_alt: Screener", "map": ":material/grid_view: Market map",
+        "advisor": ":material/sell: Quality & Value", "portfolio": ":material/pie_chart: Portfolio",
+        "ml": ":material/psychology: ML prediction", "method": ":material/menu_book: Methodology",
+        "history": ":material/history: History", "db": ":material/database: Database"}
+
+
+def go_to(tab: str, ticker: str | None = None) -> None:
+    """Select a company and switch the main navigation to *tab* on the next run (the tab
+    bar is re-created with that default; ordinary tab clicks stay instant, client-side)."""
+    import streamlit as st
+    if ticker:
+        st.session_state["selected"] = ticker
+    st.session_state["tab_jump"] = int(st.session_state.get("tab_jump", 0)) + 1
+    st.session_state["tab_target"] = tab
+
+
+KIND_ICONS = {"health": "monitor_heart", "risk": "warning", "valuation": "sell",
+              "profitability": "payments", "growth": "trending_up", "data": "database"}
+
+
+def icon(name: str, color: str | None = None, size: str | None = None) -> str:
+    """A Material Symbols Rounded icon (ligature name, e.g. 'trending_up') as inline HTML."""
+    style = ";".join(s for s in (f"color:{color}" if color else "",
+                                 f"font-size:{size}" if size else "") if s)
+    return (f'<span class="fsa-ico" aria-hidden="true"{f" style={chr(34)}{style}{chr(34)}" if style else ""}>'
+            f'{escape(name)}</span>')
 
 
 def section(title: str, hint: str | None = None, kind: str | None = None,
@@ -428,7 +474,8 @@ def section(title: str, hint: str | None = None, kind: str | None = None,
     cls = "fsa-section"
     if kind in SECTION_KINDS:
         cls += f" fsa-k-{kind}"
-        label = f'<span class="fsa-kind">{escape(SECTION_KINDS[kind][1])}</span>'
+        label = (f'<span class="fsa-kind">{icon(KIND_ICONS[kind])}'
+                 f'{escape(SECTION_KINDS[kind][1])}</span>')
     ident = f' id="{escape(anchor)}"' if anchor else ""
     return f'<div class="{cls}"{ident}>{escape(title)}{label}{extra}</div>'
 

@@ -10,6 +10,6 @@ def test_dashboard_renders_all_tabs():
     at = AppTest.from_file(str(ROOT / "dashboard.py"), default_timeout=300).run()
     assert not at.exception, [e.value for e in at.exception]
     labels = [t.label for t in at.tabs]
-    for name in ("📈 Company", "⚖️ Compare", "🔎 Screener", "🗺️ Market map", "🕘 History",
-                 "🗄️ Database", "💡 Quality & Value", "🩺 Portfolio", "📘 Methodology"):
-        assert name in labels
+    for name in ("Company", "Compare", "Screener", "Market map", "History",
+                 "Database", "Quality & Value", "Portfolio", "Methodology"):
+        assert any(label.endswith(name) for label in labels), name

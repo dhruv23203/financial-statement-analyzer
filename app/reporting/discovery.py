@@ -18,6 +18,7 @@ functions only draw it.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from html import escape
@@ -221,47 +222,135 @@ def compare_table(frame: pd.DataFrame, tickers: list[str]) -> pd.DataFrame:
 
 
 # ============================================================================ presentation
+SECTOR_STYLE = {   # sector -> (Material icon, accent colour)
+    "Technology": ("memory", "#5b8cff"), "Financial Services": ("account_balance", "#26a69a"),
+    "Healthcare": ("medical_services", "#ef5350"), "Energy": ("bolt", "#ffb300"),
+    "Consumer Cyclical": ("shopping_bag", "#ab47bc"),
+    "Consumer Defensive": ("local_grocery_store", "#66bb6a"),
+    "Industrials": ("precision_manufacturing", "#8d9db6"), "Utilities": ("water_drop", "#29b6f6"),
+    "Real Estate": ("apartment", "#ff8a65"), "Basic Materials": ("construction", "#a1887f"),
+    "Communication Services": ("cell_tower", "#ec407a"),
+}
+RAIL_ICONS = {"top": "workspace_premium", "quality_value": "local_offer", "cash": "savings",
+              "growth": "rocket_launch", "review": "report", "peers": "group"}
+FILTER_ICONS = {"Top-quartile health": "workspace_premium", "Debt-free (D/E < 0.1)": "savings",
+                "High ROCE (> 20 %)": "donut_large", "No HIGH red flags": "verified_user",
+                "Undervalued (screen)": "local_offer", "Growing > 10 %/yr": "trending_up",
+                "Dividend > 2 %": "payments", "India": "currency_rupee", "US": "attach_money"}
+SORT_ICONS = {"Healthiest": "favorite", "Best value": "sell", "Fastest growing": "trending_up",
+              "Lowest debt": "savings"}
+PRICE_WORDS = {"low": ("Price low", "#26a69a"), "typical": ("Price typical", "#b8c2cf"),
+               "high": ("Price high", "#f9a825")}
+
+
+def sector_style(sector: Any) -> tuple[str, str]:
+    return SECTOR_STYLE.get(sector if isinstance(sector, str) else "", ("domain", "#8b97a8"))
+
+
 CSS = """<style>
-.fsa-rcard {background: var(--fsa-surface); border: 1px solid var(--fsa-border);
-  border-radius: 14px; padding: .75rem .8rem .7rem; height: 100%; min-height: 9.6rem;
-  transition: transform .15s ease, border-color .15s ease; position: relative;}
-.fsa-rcard:hover {transform: translateY(-3px); border-color: var(--fsa-border-strong);}
-.fsa-rcard .sec {font-size: .66rem; letter-spacing: .06em; text-transform: uppercase;
-  color: #8b97a8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 70%;}
-.fsa-rcard .tk {font-weight: 800; font-size: 1.02rem; margin-top: .15rem;}
-.fsa-rcard .nm {font-size: .78rem; color: #b8c2cf; white-space: nowrap; overflow: hidden;
+/* ---------- company card (Zomato-style: header band, rating pill, chips) ---------- */
+.fsa-rcard {background: var(--fsa-surface); border: 1px solid var(--fsa-border); border-radius: 16px;
+  overflow: hidden; height: 100%; transition: transform .18s ease, border-color .18s ease,
+  box-shadow .18s ease;}
+.fsa-rcard:hover {transform: translateY(-3px); border-color: var(--fsa-border-strong);
+  box-shadow: 0 10px 26px rgba(0,0,0,.35);}
+.fsa-rcard .hd {position: relative; height: 3.4rem; display: flex; align-items: center;
+  padding: 0 .75rem; gap: .45rem;}
+.fsa-rcard .hd .fsa-ico {font-size: 1.7rem;}
+.fsa-rcard .mk {font-size: .62rem; font-weight: 800; letter-spacing: .08em; padding: .1rem .4rem;
+  border-radius: 6px; background: rgba(0,0,0,.35); color: #dbe4ef;}
+.fsa-rpill {position: absolute; right: .65rem; top: .7rem; border-radius: 9px; padding: .15rem .5rem;
+  font-weight: 800; font-size: .9rem; color: #0a0e17; display: inline-flex; align-items: center;
+  gap: .15rem; box-shadow: 0 2px 8px rgba(0,0,0,.35);}
+.fsa-rpill small {font-weight: 700; font-size: .6rem; opacity: .75;}
+.fsa-rcard .bd {padding: .55rem .75rem .7rem;}
+.fsa-rcard .tk {font-weight: 800; font-size: 1.02rem; letter-spacing: -.01em;}
+.fsa-rcard .nm {font-size: .76rem; color: #b8c2cf; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis;}
-.fsa-rcard .facts {font-size: .74rem; color: #cfd8e3; margin-top: .45rem; line-height: 1.35;}
-.fsa-pill {position: absolute; top: .65rem; right: .7rem; border-radius: 8px; padding: .12rem .45rem;
-  font-weight: 800; font-size: .86rem; color: #0a0e17;}
-.fsa-pill small {font-weight: 600; font-size: .62rem; opacity: .75;}
-.fsa-vtag {display: inline-block; margin-top: .45rem; font-size: .66rem; font-weight: 700;
-  border-radius: 999px; padding: .08rem .5rem; border: 1px solid;}
-.fsa-rail-h {display: flex; align-items: baseline; gap: .6rem; margin: 1.1rem 0 .35rem;}
-.fsa-rail-h b {font-size: 1.05rem;} .fsa-rail-h span {font-size: .8rem; color: #8b97a8;}
-.fsa-swipe {background: linear-gradient(160deg, #162238, #111827 55%); border: 1px solid
-  var(--fsa-border-strong); border-radius: 22px; padding: 1.3rem 1.4rem 1.1rem;
-  box-shadow: 0 18px 40px rgba(0,0,0,.35);}
+.fsa-rcard .sec {font-size: .64rem; color: #8b97a8; text-transform: uppercase; letter-spacing: .06em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: .1rem;}
+.fsa-rcard .facts {display: flex; flex-direction: column; gap: .18rem; font-size: .74rem;
+  color: #cfd8e3; margin-top: .5rem;}
+.fsa-rcard .facts .fsa-ico {font-size: 1rem; color: #8b97a8; margin-right: .25rem; vertical-align: -.22em;}
+.fsa-rcard .tags {display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .55rem;}
+.fsa-tag {font-size: .63rem; font-weight: 700; border-radius: 999px; padding: .08rem .5rem; border: 1px solid;
+  white-space: nowrap;}
+/* ---------- rails: one swipeable row (Netflix); snap scrolling on touch screens ---------- */
+.fsa-rail-h {display: flex; align-items: center; gap: .5rem; margin: .9rem 0 .1rem; flex-wrap: wrap;}
+.fsa-rail-h .fsa-ico {font-size: 1.35rem; color: #9fb9ff;}
+.fsa-rail-h b {font-size: 1.06rem; letter-spacing: -.01em;}
+.fsa-rail-h span.s {font-size: .78rem; color: #8b97a8;}
+.fsa-rail-h span.more {margin-left: auto; font-size: .72rem; color: #8b97a8;}
+[class*="st-key-rail_"] [data-testid="stHorizontalBlock"] {flex-wrap: nowrap !important;
+  overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; gap: .75rem !important;
+  padding: .35rem .1rem .7rem; scrollbar-width: thin; scrollbar-color: #2a3548 transparent;
+  -webkit-overflow-scrolling: touch;}
+[class*="st-key-rail_"] [data-testid="stColumn"] {flex: 0 0 13.2rem !important;
+  width: 13.2rem !important; min-width: 13.2rem !important; scroll-snap-align: start;}
+[class*="st-key-rail_"] .stButton > button {border-radius: 0 0 14px 14px; margin-top: -.45rem;
+  border-top: none; height: 2.15rem; font-size: .8rem;}
+/* ---------- swipe card (Tinder) ---------- */
+.fsa-swipe {background: linear-gradient(160deg, #18243b, #111827 55%); border: 1px solid
+  var(--fsa-border-strong); border-radius: 24px; overflow: hidden; box-shadow: 0 18px 40px rgba(0,0,0,.35);}
+.fsa-swipe .band {height: 5.2rem; position: relative; display: flex; align-items: flex-end; padding: 0 1.3rem .6rem;}
+.fsa-swipe .band .fsa-ico {font-size: 3rem; opacity: .9;}
+.fsa-swipe .in {padding: .4rem 1.3rem 1.1rem;}
 .fsa-swipe .top {display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem;}
-.fsa-swipe h3 {margin: .1rem 0 0; font-size: 1.6rem;} .fsa-swipe .nm {color: #b8c2cf;}
-.fsa-swipe .big {border-radius: 14px; padding: .35rem .7rem; font-weight: 900; font-size: 1.8rem;
-  color: #0a0e17; text-align: center; line-height: 1.05;}
-.fsa-swipe .big small {display: block; font-size: .62rem; font-weight: 700;}
+.fsa-swipe h3 {margin: 0; font-size: 1.6rem; letter-spacing: -.02em;} .fsa-swipe .nm {color: #b8c2cf;}
+.fsa-swipe .big {position: absolute; right: 1.1rem; bottom: -1.4rem; border-radius: 16px; padding: .4rem .75rem;
+  font-weight: 900; font-size: 1.85rem; color: #0a0e17; text-align: center; line-height: 1.05;
+  box-shadow: 0 6px 18px rgba(0,0,0,.4);}
+.fsa-swipe .big small {display: block; font-size: .58rem; font-weight: 800; letter-spacing: .05em;}
 .fsa-swipe .grid {display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; margin: .9rem 0;}
 .fsa-swipe .grid div {background: rgba(255,255,255,.04); border: 1px solid var(--fsa-border);
-  border-radius: 10px; padding: .45rem .5rem;} .fsa-swipe .grid b {display: block; font-size: 1.05rem;}
+  border-radius: 12px; padding: .5rem .55rem;} .fsa-swipe .grid b {display: block; font-size: 1.05rem;}
 .fsa-swipe .grid span {font-size: .68rem; color: #8b97a8;}
-.fsa-swipe ul {margin: .2rem 0 0 1rem; padding: 0; font-size: .86rem;}
-.fsa-swipe .pc {color: #26a69a;} .fsa-swipe .cc {color: #ef9a9a;}
-.fsa-meter {margin: .4rem 0 .2rem; position: relative; height: 14px; border-radius: 999px;
-  background: linear-gradient(90deg, #26a69a 0 33.3%, #8b97a8 33.3% 66.6%, #f9a825 66.6% 100%);}
-.fsa-meter i {position: absolute; top: -5px; width: 4px; height: 24px; border-radius: 2px;
+.fsa-swipe .grid .fsa-ico {font-size: .95rem; margin-right: .2rem; color: #8b97a8;}
+.fsa-swipe .lst {font-size: .78rem; font-weight: 700; margin-top: .3rem;}
+.fsa-swipe .lst .fsa-ico {font-size: 1rem; margin-right: .2rem;}
+.fsa-swipe ul {margin: .2rem 0 0 1.1rem; padding: 0; font-size: .86rem;}
+.fsa-swipe .pc {color: #7fd1c6;} .fsa-swipe .cc {color: #ef9a9a;}
+.fsa-swipe .tags {display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .7rem;}
+.st-key-swipe_actions [data-testid="stHorizontalBlock"] {flex-wrap: nowrap !important; gap: .55rem !important;}
+.st-key-swipe_actions [data-testid="stColumn"] {min-width: 0 !important; flex: 1 1 0 !important;
+  width: auto !important;}
+.st-key-swipe_actions .stButton > button {border-radius: 999px; height: 3.1rem; font-weight: 700;}
+.st-key-disc_pass .stButton > button, .st-key-disc_pass button {color: #ff8a80;
+  border-color: rgba(239,83,80,.55) !important;}
+.st-key-disc_like .stButton > button, .st-key-disc_like button {background: linear-gradient(135deg,
+  #26a69a, #1e8c7e) !important; border: none !important; color: #fff !important;}
+/* ---------- price check (ixigo / fare tracker) ---------- */
+.fsa-meter {margin: .45rem 0 .2rem; position: relative; height: 12px; border-radius: 999px;
+  background: linear-gradient(90deg, #26a69a 0 33.3%, #5d6b7e 33.3% 66.6%, #f9a825 66.6% 100%);}
+.fsa-meter i {position: absolute; top: -6px; width: 6px; height: 24px; border-radius: 3px;
   background: #fff; box-shadow: 0 0 0 2px #0a0e17;}
 .fsa-meter-l {display: flex; justify-content: space-between; font-size: .7rem; color: #8b97a8;}
-.fsa-pcheck {border: 1px solid var(--fsa-border); border-radius: 14px; padding: .8rem 1rem;
+.fsa-pcheck {border: 1px solid var(--fsa-border); border-radius: 16px; padding: .85rem 1rem;
   background: var(--fsa-surface);}
-.fsa-pcheck .v {font-size: 1.05rem; font-weight: 800;}
-@media (max-width: 640px) {.fsa-swipe .grid {grid-template-columns: repeat(2, 1fr);}}
+.fsa-pcheck .v {font-size: 1.05rem; font-weight: 800; display: flex; align-items: center; gap: .35rem;}
+.fsa-pcheck .v .fsa-ico {font-size: 1.4rem;}
+/* ---------- shortlist rows ---------- */
+.fsa-sl {display: flex; align-items: center; gap: .55rem; background: var(--fsa-surface);
+  border: 1px solid var(--fsa-border); border-radius: 12px; padding: .45rem .6rem;}
+.fsa-sl .fsa-ico {font-size: 1.3rem;} .fsa-sl b {font-size: .9rem;}
+.fsa-sl span.n {font-size: .74rem; color: #8b97a8; display: block; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; max-width: 12rem;}
+.fsa-sl .sc {margin-left: auto; border-radius: 8px; padding: .1rem .45rem; font-weight: 800;
+  font-size: .82rem; color: #0a0e17;}
+@media (max-width: 640px) {
+  .fsa-swipe .grid {grid-template-columns: repeat(2, 1fr);}
+  .fsa-swipe h3 {font-size: 1.35rem;} .fsa-swipe .in {padding: .4rem 1rem 1rem;}
+  [class*="st-key-rail_"] [data-testid="stColumn"] {flex: 0 0 11.6rem !important;
+    width: 11.6rem !important; min-width: 11.6rem !important;}
+  .st-key-swipe_actions .stButton > button {height: 3.3rem; padding: 0 .4rem; white-space: nowrap;}
+  .st-key-swipe_actions .stButton > button p {font-size: .8rem; white-space: nowrap;}
+  /* like the round icon-only middle buttons of swipe apps: Undo and Open lose their text */
+  .st-key-disc_undo button p, .st-key-disc_open button p {display: none;}
+  .st-key-swipe_actions [data-testid="stColumn"]:nth-child(2),
+  .st-key-swipe_actions [data-testid="stColumn"]:nth-child(3) {flex: 0 0 3.3rem !important;}
+  .st-key-swipe_actions [data-testid="stColumn"]:nth-child(1),
+  .st-key-swipe_actions [data-testid="stColumn"]:nth-child(4) {flex: 1 1 0 !important;}
+}
 </style>"""
 
 
@@ -269,126 +358,171 @@ def _html(markup: str) -> None:
     st.markdown(markup, unsafe_allow_html=True)
 
 
-def _pill(score: float | None) -> str:
-    if score is None:
-        return '<span class="fsa-pill" style="background:#5d6b7e">N/A</span>'
-    return (f'<span class="fsa-pill" style="background:{ui.score_color(score)}">{score:.0f}'
-            f'<small>/100</small></span>')
-
-
 def _fmt(v: Any, fmt: str, dash: str = "–") -> str:
     n = _num(v)
     return dash if n is None else fmt.format(n)
 
 
-def card_html(row: pd.Series) -> str:
-    """Compact company card: sector, ticker, name, rating pill, two facts, valuation tag."""
+def _score_pill(score: float | None) -> str:
+    if score is None:
+        return '<span class="fsa-rpill" style="background:#5d6b7e">N/A</span>'
+    return (f'<span class="fsa-rpill" style="background:{ui.score_color(score)}">'
+            f'{ui.icon("star", size=".85rem")}{score:.0f}<small>/100</small></span>')
+
+
+def _tags(row: pd.Series | dict) -> str:
     label = row.get("val_label") if isinstance(row.get("val_label"), str) else "Not enough data"
     color = VAL_COLORS.get(label, "#5d6b7e")
-    facts = (f"ROCE {_fmt(row.get('return_on_capital_employed'), '{:.0f}%')} · "
-             f"D/E {_fmt(row.get('debt_to_equity'), '{:.2f}')}<br>"
-             f"Growth {_fmt(row.get('revenue_cagr'), '{:+.1f}%/yr')}")
-    return (f'<div class="fsa-rcard"><div class="sec">{escape(str(row.get("sector") or "-"))}</div>'
-            f'{_pill(_num(row.get("score")))}<div class="tk">{escape(str(row["ticker"]))}</div>'
+    out = f'<span class="fsa-tag" style="color:{color};border-color:{color}88">{escape(label)}</span>'
+    check = price_check(row)
+    if check is not None:
+        word, pcolor = PRICE_WORDS[check["zone"]]
+        out += (f'<span class="fsa-tag" style="color:{pcolor};border-color:{pcolor}88">'
+                f'{escape(word)}</span>')
+    return out
+
+
+def card_html(row: pd.Series) -> str:
+    """Company card: sector band with icon and market, rating pill, three facts, tags."""
+    ico, color = sector_style(row.get("sector"))
+    market = {"INR": "IN", "USD": "US"}.get(str(row.get("currency") or ""), "")
+    facts = (f'<span>{ui.icon("donut_large")}ROCE {_fmt(row.get("return_on_capital_employed"), "{:.0f}%")}</span>'
+             f'<span>{ui.icon("account_balance")}Debt/equity {_fmt(row.get("debt_to_equity"), "{:.2f}")}</span>'
+             f'<span>{ui.icon("trending_up")}Growth {_fmt(row.get("revenue_cagr"), "{:+.1f}%/yr")}</span>')
+    return (f'<div class="fsa-rcard"><div class="hd" style="background:linear-gradient(135deg,'
+            f'{color}55,{color}12 70%)">{ui.icon(ico, color)}'
+            f'{f"<span class=mk>{market}</span>" if market else ""}'
+            f'{_score_pill(_num(row.get("score")))}</div><div class="bd">'
+            f'<div class="tk">{escape(str(row["ticker"]))}</div>'
             f'<div class="nm">{escape(str(row.get("name") or ""))}</div>'
-            f'<div class="facts">{facts}</div>'
-            f'<span class="fsa-vtag" style="color:{color};border-color:{color}">'
-            f'{escape(label)}</span></div>')
+            f'<div class="sec">{escape(str(row.get("sector") or "-"))}</div>'
+            f'<div class="facts">{facts}</div><div class="tags">{_tags(row)}</div></div></div>')
 
 
 def _open(ticker: str) -> None:
-    st.session_state["selected"] = ticker
+    """Open a company: select it and jump to the Company tab (like tapping a card)."""
+    ui.go_to("company", ticker)
 
 
-def render_rail(rail: Rail, key: str) -> None:
-    """A Netflix-style row: title, card strip, previous / next arrows."""
-    pages = max(1, math.ceil(len(rail.rows) / CARDS_PER_PAGE))
-    page = int(st.session_state.get(f"rail_{key}", 0)) % pages
-    head, prev, nxt = st.columns([10, 1, 1], vertical_alignment="bottom")
-    head.markdown(f'<div class="fsa-rail-h"><b>{escape(rail.title)}</b>'
-                  f'<span>{escape(rail.subtitle)} · {len(rail.rows)}</span></div>',
-                  unsafe_allow_html=True)
-    if pages > 1:
-        if prev.button("‹", key=f"railp_{key}", width="stretch", help="Previous"):
-            st.session_state[f"rail_{key}"] = (page - 1) % pages
-            st.rerun()
-        if nxt.button("›", key=f"railn_{key}", width="stretch", help="More"):
-            st.session_state[f"rail_{key}"] = (page + 1) % pages
-            st.rerun()
-    chunk = rail.rows.iloc[page * CARDS_PER_PAGE:(page + 1) * CARDS_PER_PAGE]
-    cols = st.columns(CARDS_PER_PAGE)
-    for col, (_, row) in zip(cols, chunk.iterrows()):
-        with col:
-            _html(card_html(row))
-            st.button("Open", key=f"open_{key}_{row['ticker']}", width="stretch",
-                      on_click=_open, args=(row["ticker"],),
-                      help=f"Make {row['ticker']} the selected company (see the Company tab)")
+def render_rail(rail: Rail, key: str, icon_name: str | None = None) -> None:
+    """A Netflix-style row of cards that scrolls sideways (swipe on touch screens)."""
+    with st.container(key="rail_" + re.sub(r"[^A-Za-z0-9_-]", "_", key)):
+        _html(f'<div class="fsa-rail-h">{ui.icon(icon_name or RAIL_ICONS.get(rail.key, "view_carousel"))}'
+              f'<b>{escape(rail.title)}</b><span class="s">{escape(rail.subtitle)}</span>'
+              f'<span class="more">{len(rail.rows)} companies · scroll {ui.icon("swipe")}</span></div>')
+        cols = st.columns(len(rail.rows))
+        for col, (_, row) in zip(cols, rail.rows.iterrows()):
+            with col:
+                _html(card_html(row))
+                st.button("Open", key=f"open_{key}_{row['ticker']}", width="stretch",
+                          icon=":material/arrow_forward:", on_click=_open, args=(row["ticker"],),
+                          help=f"Open {row['ticker']} in the Company tab")
+
+
+def _search_go() -> None:
+    ticker = st.session_state.get("global_search")
+    if ticker:
+        st.session_state["global_search"] = None
+        ui.go_to("company", ticker)
+
+
+def render_search(frame: pd.DataFrame) -> None:
+    """Amazon-style search box: type a name or ticker, pick, land on the Company tab."""
+    if frame.empty:
+        return
+    names = dict(zip(frame["ticker"], frame["name"].fillna("")))
+    options = sorted(names, key=lambda t: (names[t] or t).lower())
+    st.selectbox("Search companies", options, index=None, key="global_search",
+                 placeholder=f"Search {len(options):,} companies by name or ticker…",
+                 format_func=lambda t: f"{names.get(t) or t} · {t}", on_change=_search_go,
+                 icon=":material/search:", label_visibility="collapsed")
 
 
 def render_rails(frame: pd.DataFrame) -> None:
     _html(CSS)
-    rails = build_rails(frame)
-    if not rails:
+    if frame.empty:
         return
-    _html(ui.section("Browse collections", "curated rows - Open selects a company for the "
-                     "Company tab", kind="data"))
+    _html(ui.section("Browse", "collections and sectors - tap Open to see a company", kind="data"))
+    counts = frame["sector"].value_counts() if "sector" in frame else pd.Series(dtype=int)
+    sectors = [s for s in counts.index if isinstance(s, str)]
+    pick = st.pills("Browse by sector", sectors, selection_mode="single", key="ov_sector",
+                    format_func=lambda s: f":material/{sector_style(s)[0]}: {s}",
+                    label_visibility="collapsed")
+    data = frame[frame["sector"] == pick] if pick else frame
+    rails = build_rails(data)
+    if pick:
+        ico = sector_style(pick)[0]
+        top = data.assign(_s=pd.to_numeric(data["score"], errors="coerce")).dropna(subset=["_s"])
+        if not top.empty:
+            render_rail(Rail("sector", f"Best of {pick}", "highest Health Scores in this sector",
+                             top.nlargest(15, "_s")), f"sector_{pick}", ico)
     for rail in rails:
-        render_rail(rail, rail.key)
-    st.caption("Collections are filters on stored results, not recommendations. "
-               "'Price below model value' uses the screening DCF of the Quality & Value tab.")
+        render_rail(rail, f"{rail.key}_{pick or 'all'}")
+    st.caption("Collections are filters on stored results, not recommendations. Price tags "
+               "compare today's price with the Quality & Value screening DCF.")
 
 
 def price_check_html(check: dict[str, Any], currency: str, price_date: str | None) -> str:
-    words = {"low": ("Price looks LOW", "#26a69a", "more than 20 % below"),
-             "typical": ("Price looks TYPICAL", "#cfd8e3", "within 20 % of"),
-             "high": ("Price looks HIGH", "#f9a825", "more than 20 % above")}
-    title, color, rel = words[check["zone"]]
+    words = {"low": ("Price looks LOW", "#26a69a", "more than 20 % below", "south_east"),
+             "typical": ("Price looks TYPICAL", "#cfd8e3", "within 20 % of", "east"),
+             "high": ("Price looks HIGH", "#f9a825", "more than 20 % above", "north_east")}
+    title, color, rel, ico = words[check["zone"]]
     sym = "Rs " if currency == "INR" else ("$" if currency == "USD" else "")
-    return (f'<div class="fsa-pcheck"><div class="v" style="color:{color}">{title}</div>'
+    return (f'<div class="fsa-pcheck"><div class="v" style="color:{color}">'
+            f'{ui.icon("price_check")}{title}{ui.icon(ico)}</div>'
             f'<div style="font-size:.82rem;color:#b8c2cf">Price {sym}{check["price"]:,.0f}'
             f'{" on " + escape(str(price_date)) if price_date else ""} is {rel} the screening '
             f'model value {sym}{check["fair"]:,.0f}.</div>'
-            f'<div class="fsa-meter"><i style="left:calc({check["position"] * 100:.1f}% - 2px)"></i></div>'
+            f'<div class="fsa-meter"><i style="left:calc({check["position"] * 100:.1f}% - 3px)"></i></div>'
             f'<div class="fsa-meter-l"><span>low (&lt; {sym}{check["low_edge"]:,.0f})</span>'
             f'<span>typical</span><span>high (&gt; {sym}{check["high_edge"]:,.0f})</span></div></div>')
 
 
 def swipe_card_html(row: pd.Series) -> str:
     score = _num(row.get("score"))
+    ico, color = sector_style(row.get("sector"))
     pros = [p for p in (row.get("pros") or []) if isinstance(p, str)][:3]
     cons = [c for c in (row.get("cons") or []) if isinstance(c, str)][:2]
-    label = row.get("val_label") if isinstance(row.get("val_label"), str) else "Not enough data"
-    color = VAL_COLORS.get(label, "#5d6b7e")
     big = (f'<div class="big" style="background:{ui.score_color(score)}">'
            f'{"N/A" if score is None else f"{score:.0f}"}<small>HEALTH /100</small></div>')
-    grid = "".join(f"<div><b>{v}</b><span>{k}</span></div>" for k, v in (
-        ("ROCE", _fmt(row.get("return_on_capital_employed"), "{:.1f}%")),
-        ("Debt / equity", _fmt(row.get("debt_to_equity"), "{:.2f}")),
-        ("Revenue CAGR", _fmt(row.get("revenue_cagr"), "{:+.1f}%")),
-        ("P/E", _fmt(row.get("pe_meaningful"), "{:.1f}", "N/M"))))
+    grid = "".join(f"<div><b>{v}</b><span>{ui.icon(i)}{k}</span></div>" for i, k, v in (
+        ("donut_large", "ROCE", _fmt(row.get("return_on_capital_employed"), "{:.1f}%")),
+        ("account_balance", "Debt / equity", _fmt(row.get("debt_to_equity"), "{:.2f}")),
+        ("trending_up", "Revenue CAGR", _fmt(row.get("revenue_cagr"), "{:+.1f}%")),
+        ("sell", "P/E", _fmt(row.get("pe_meaningful"), "{:.1f}", "N/M"))))
     plist = "".join(f'<li class="pc">{escape(p)}</li>' for p in pros) or \
         '<li style="color:#8b97a8">no rule-based strengths</li>'
     clist = "".join(f'<li class="cc">{escape(c)}</li>' for c in cons) or \
         '<li style="color:#8b97a8">no rule-based weaknesses</li>'
-    return (f'<div class="fsa-swipe"><div class="top"><div>'
-            f'<div style="font-size:.72rem;letter-spacing:.06em;color:#8b97a8;text-transform:uppercase">'
-            f'{escape(str(row.get("sector") or "-"))} · {escape(str(row.get("currency") or ""))}</div>'
+    market = {"INR": "India", "USD": "US"}.get(str(row.get("currency") or ""), "")
+    return (f'<div class="fsa-swipe"><div class="band" style="background:linear-gradient(135deg,'
+            f'{color}66,{color}10 75%)">{ui.icon(ico, color)}{big}</div><div class="in">'
+            f'<div style="font-size:.72rem;letter-spacing:.06em;color:#8b97a8;text-transform:uppercase;'
+            f'margin-top:.4rem">{escape(str(row.get("sector") or "-"))}'
+            f'{" · " + market if market else ""}</div>'
             f'<h3>{escape(str(row["ticker"]))}</h3><div class="nm">{escape(str(row.get("name") or ""))}</div>'
-            f'</div>{big}</div><div class="grid">{grid}</div>'
-            f'<div style="font-size:.78rem;font-weight:700">Strengths</div><ul>{plist}</ul>'
-            f'<div style="font-size:.78rem;font-weight:700;margin-top:.4rem">Watch-outs</div><ul>{clist}</ul>'
-            f'<span class="fsa-vtag" style="color:{color};border-color:{color}">{escape(label)}'
-            f'</span> <span style="font-size:.74rem;color:#8b97a8">'
-            f'{escape(str(row.get("headline") or ""))}</span></div>')
+            f'<div class="grid">{grid}</div>'
+            f'<div class="lst" style="color:#7fd1c6">{ui.icon("thumb_up")}Strengths</div><ul>{plist}</ul>'
+            f'<div class="lst" style="color:#ef9a9a;margin-top:.45rem">{ui.icon("error")}Watch-outs</div>'
+            f'<ul>{clist}</ul><div class="tags">{_tags(row)}'
+            f'<span style="font-size:.74rem;color:#8b97a8">{escape(str(row.get("headline") or ""))}'
+            f'</span></div></div></div>')
+
+
+def _go_compare(tickers: list[str]) -> None:
+    st.session_state["peer_preset"] = list(tickers)
+    ui.go_to("compare")
 
 
 def render_discover(frame: pd.DataFrame, max_shortlist: int = 5) -> None:
-    """Tinder-style deck: one company at a time; Pass, Shortlist, Undo; then Compare."""
+    """Tinder-style deck: one company at a time; drag, arrow keys or buttons."""
     _html(CSS)
-    _html(ui.section("Discover", "one company at a time - shortlist the ones worth a deeper "
-                     "look", kind="health"))
-    active = st.pills("Deck filters", list(QUICK_FILTERS), selection_mode="multi",
-                      key="discover_filters", label_visibility="collapsed")
+    _html(ui.section("Discover", "swipe right to shortlist, left to pass", kind="health"))
+    chosen = st.session_state.get("discover_filters") or []
+    with st.popover(f"Filters{f' · {len(chosen)}' if chosen else ''}", icon=":material/tune:"):
+        active = st.pills("Deck filters", list(QUICK_FILTERS), selection_mode="multi",
+                          key="discover_filters", label_visibility="collapsed",
+                          format_func=lambda n: f":material/{FILTER_ICONS.get(n, 'tune')}: {n}")
     pool = apply_filters(frame, list(active or []))
     deck = [t for t in discover_order(frame) if t in set(pool["ticker"])]
     state = st.session_state.setdefault("discover", {"seen": [], "shortlist": []})
@@ -398,61 +532,71 @@ def render_discover(frame: pd.DataFrame, max_shortlist: int = 5) -> None:
         if not remaining:
             st.info("You have seen every company that matches these filters. Change the "
                     "filters or reset the deck.")
-            if st.button("Reset deck", key="disc_reset"):
+            if st.button("Reset deck", key="disc_reset", icon=":material/restart_alt:"):
                 state["seen"] = []
                 st.rerun()
         else:
             row = frame[frame["ticker"] == remaining[0]].iloc[0]
-            st.caption(f"Card {len(deck) - len(remaining) + 1} of {len(deck)} matching companies"
-                       " · drag the card or use the arrow keys")
+            st.caption(f"Card {len(deck) - len(remaining) + 1} of {len(deck)} · drag the card "
+                       "or use the arrow keys")
             full = len(state["shortlist"]) >= max_shortlist
             event = _SWIPE_CARD(card=swipe_card_html(row),
-                                css=CSS.replace("<style>", "").replace("</style>", ""),
+                                css=ui.CSS.split("<style>", 1)[1].split("</style>", 1)[0]
+                                + CSS.replace("<style>", "").replace("</style>", ""),
                                 ticker=row["ticker"], can_like=not full,
                                 key="discover_swipe", default=None)
             if apply_swipe(state, event, row["ticker"], max_shortlist):
                 st.rerun()
-            b1, b2, b3, b4 = st.columns(4)
-            if b1.button("✕ Pass", key="disc_pass", width="stretch"):
-                state["seen"].append(row["ticker"])
-                st.rerun()
-            if b2.button("↶ Undo", key="disc_undo", width="stretch",
-                         disabled=not state["seen"]):
-                state["seen"].pop()
-                st.rerun()
-            b3.button("↗ Open", key="disc_open", width="stretch", on_click=_open,
-                      args=(row["ticker"],), help="Select it for the Company tab")
-            if b4.button("★ Shortlist", key="disc_like", type="primary", width="stretch",
-                         disabled=full, help="Up to 5 - the Compare tab's limit"):
-                state["seen"].append(row["ticker"])
-                if row["ticker"] not in state["shortlist"]:
-                    state["shortlist"].append(row["ticker"])
-                st.rerun()
+            with st.container(key="swipe_actions"):
+                b1, b2, b3, b4 = st.columns(4)
+                with b1.container(key="disc_pass"):
+                    if st.button("Pass", key="disc_pass_btn", width="stretch",
+                                 icon=":material/close:"):
+                        state["seen"].append(row["ticker"])
+                        st.rerun()
+                if b2.button("Undo", key="disc_undo", width="stretch", icon=":material/undo:",
+                             disabled=not state["seen"]):
+                    state["seen"].pop()
+                    st.rerun()
+                b3.button("Open", key="disc_open", width="stretch", icon=":material/open_in_new:",
+                          on_click=_open, args=(row["ticker"],), help="Open in the Company tab")
+                with b4.container(key="disc_like"):
+                    if st.button("Shortlist", key="disc_like_btn", width="stretch",
+                                 icon=":material/star:", disabled=full,
+                                 help="Up to 5 - the Compare tab's limit"):
+                        state["seen"].append(row["ticker"])
+                        if row["ticker"] not in state["shortlist"]:
+                            state["shortlist"].append(row["ticker"])
+                        st.rerun()
     with right:
-        _html('<div class="fsa-rail-h"><b>Your shortlist</b>'
-              f'<span>{len(state["shortlist"])} / {max_shortlist}</span></div>')
+        _html(f'<div class="fsa-rail-h">{ui.icon("star", "#ffb300")}<b>Your shortlist</b>'
+              f'<span class="s">{len(state["shortlist"])} / {max_shortlist}</span></div>')
         if not state["shortlist"]:
-            st.caption("Shortlisted companies appear here. Compare them side by side once you "
-                       "have two or more.")
+            st.caption("Swipe right on companies worth a deeper look. Compare them side by side "
+                       "once you have two or more.")
         for t in list(state["shortlist"]):
             r = frame[frame["ticker"] == t]
             score = _num(r["score"].iloc[0]) if not r.empty else None
-            c1, c2 = st.columns([5, 1], vertical_alignment="center")
-            c1.markdown(f"**{t}** · {escape(str(r['name'].iloc[0]) if not r.empty else '')[:34]}"
-                        f" · {'N/A' if score is None else f'{score:.0f}/100'}")
-            if c2.button("✕", key=f"disc_rm_{t}", help="Remove"):
+            ico, color = sector_style(r["sector"].iloc[0] if not r.empty else None)
+            c1, c2 = st.columns([6, 1], vertical_alignment="center")
+            c1.markdown(f'<div class="fsa-sl">{ui.icon(ico, color)}<div><b>{escape(t)}</b>'
+                        f'<span class="n">{escape(str(r["name"].iloc[0]) if not r.empty else "")}</span>'
+                        f'</div><span class="sc" style="background:{ui.score_color(score)}">'
+                        f'{"N/A" if score is None else f"{score:.0f}"}</span></div>',
+                        unsafe_allow_html=True)
+            if c2.button(":material/close:", key=f"disc_rm_{t}", help="Remove"):
                 state["shortlist"].remove(t)
                 st.rerun()
         if len(state["shortlist"]) >= 2:
-            if st.button("⚖️ Compare shortlist", key="disc_compare", type="primary",
-                         width="stretch"):
-                st.session_state["peer_preset"] = list(state["shortlist"])
-                st.success("Loaded into the ⚖️ Compare tab - open it and press Compare.")
-            st.download_button("⬇ Shortlist (CSV)",
+            st.button("Compare shortlist", key="disc_compare", type="primary", width="stretch",
+                      icon=":material/compare_arrows:", on_click=_go_compare,
+                      args=(list(state["shortlist"]),), help="Opens the Compare tab")
+            st.download_button("Shortlist (CSV)",
                                frame[frame["ticker"].isin(state["shortlist"])][
                                    ["ticker", "name", "sector", "score", "val_label"]]
                                .to_csv(index=False), file_name="shortlist.csv",
-                               mime="text/csv", key="disc_csv")
+                               mime="text/csv", key="disc_csv", icon=":material/download:",
+                               width="stretch")
     st.caption("A browsing aid: the order is a fixed shuffle, not a ranking, and shortlisting "
                "is not a recommendation.")
 
@@ -466,13 +610,13 @@ def render_quick_screen(frame: pd.DataFrame) -> None:
     counts = filter_counts(frame, list(current))
     active = st.pills("Quick filters", list(QUICK_FILTERS), selection_mode="multi",
                       key="quick_filters", label_visibility="collapsed",
-                      format_func=lambda n: f"{n} · {counts[n]}")
+                      format_func=lambda n: f":material/{FILTER_ICONS.get(n, 'tune')}: {n} · {counts[n]}")
     result = apply_filters(frame, list(active or []))
     st.caption(f"{len(result)} of {len(frame)} companies match. Counts show how many would "
                "remain if you add that chip.")
     if result.empty:
         return
-    labels = [f"{s} · {sort_leader(result, s)}" for s in SORTS]
+    labels = [f":material/{SORT_ICONS[s]}: {s} · {sort_leader(result, s)}" for s in SORTS]
     for tab, sort in zip(st.tabs(labels), SORTS):
         with tab:
             shown = sort_frame(result, sort).head(25)
@@ -486,7 +630,8 @@ def render_quick_screen(frame: pd.DataFrame) -> None:
                 "headline": "Quality & Value result"}).round(2),
                 hide_index=True, width="stretch", height=330,
                 column_config={"Health": st.column_config.ProgressColumn(
-                    "Health", min_value=0, max_value=100, format="%.0f")})
+                    "Health", min_value=0, max_value=100, format="%.0f"),
+                    "Ticker": st.column_config.TextColumn("Ticker", pinned=True)})
 
 
 def render_price_check(row: pd.Series | None) -> None:
@@ -514,7 +659,10 @@ def render_similar(frame: pd.DataFrame, ticker: str, peers: list[str]) -> None:
         return
     render_rail(Rail("peers", "Investors also look at",
                      "same industry and currency, closest revenue size", rows), f"peers_{ticker}")
-    with st.expander(f"Compare {ticker} with similar companies", expanded=False):
+    with st.expander(f"Compare {ticker} with similar companies", expanded=False,
+                     icon=":material/compare_arrows:"):
         table = compare_table(frame, [ticker] + list(rows["ticker"][:4]))
         st.dataframe(table, width="stretch")
-        st.caption("For the full side-by-side analysis use ⚖️ Compare -> 'Find peers'.")
+        st.button("Open full comparison", key=f"cmp_similar_{ticker}",
+                  icon=":material/compare_arrows:", on_click=_go_compare,
+                  args=([ticker] + list(rows["ticker"][:4]),))

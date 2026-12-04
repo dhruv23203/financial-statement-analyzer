@@ -316,11 +316,11 @@ if not _tape_frame.empty and "score" in _tape_frame:
                          for t, v in zip(_top["ticker"], _top["score"])],
                         "Top financial health scores"))
 
+_jump = int(st.session_state.get("tab_jump", 0))
 (tab_overview, tab_discover, tab_company, tab_compare, tab_screen, tab_map, tab_advisor,
  tab_portfolio, tab_ml, tab_method, tab_history, tab_db) = st.tabs(
-    ["🏠 Overview", "🃏 Discover", "📈 Company", "⚖️ Compare", "🔎 Screener", "🗺️ Market map",
-     "💡 Quality & Value", "🩺 Portfolio", "🤖 ML prediction", "📘 Methodology", "🕘 History",
-     "🗄️ Database"])
+    list(ui.TABS.values()), key=f"main_tabs_{_jump}",
+    default=ui.TABS.get(st.session_state.get("tab_target", "overview")) if _jump else None)
 
 
 def qv_frame() -> pd.DataFrame:
@@ -336,7 +336,8 @@ with tab_overview:
     overview_tab.render(companies, selected,
                         freshness=cached_price_freshness(PROVIDER, DB_KEY, MARKER),
                         bands=[{"min": m, "label": label} for m, label, _ in ui.score_bands()],
-                        extra=lambda: discovery.render_rails(qv_frame()))
+                        extra=lambda: discovery.render_rails(qv_frame()),
+                        search=lambda: discovery.render_search(qv_frame()))
 
 with tab_discover:
     _qv = qv_frame()
