@@ -167,7 +167,8 @@ def distribution_figure(dist: pd.DataFrame) -> go.Figure:
 
 # ----------------------------------------------------------------------------- render
 def render(summaries: list[dict[str, Any]], selected: str | None,
-           freshness: dict[str, Any] | None = None, bands: list[dict] | None = None) -> None:
+           freshness: dict[str, Any] | None = None, bands: list[dict] | None = None,
+           extra: Any = None) -> None:
     _html(CSS)
     universe, n_demo = real_universe(summaries, sample_tickers())
     snap = snapshot(universe)
@@ -190,6 +191,8 @@ def render(summaries: list[dict[str, Any]], selected: str | None,
         st.pills("Quick start - open a well-known company", picks, selection_mode="single",
                  key="overview_pick", on_change=_pick_company)
     render_selected(df, selected)
+    if extra is not None:
+        extra()        # e.g. browsable collections
 
     _html(ui.section("Where to go", "each page answers one question", kind="data"))
     _html('<div class="fsa-tiles">' + "".join(

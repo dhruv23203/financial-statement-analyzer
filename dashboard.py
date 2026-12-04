@@ -22,8 +22,10 @@ from app.analysis.comparison import (amounts_frame, compare_companies, period_la
                                      ratios_frame, summary_frame)
 from app.analysis.ratios import RATIO_DEFINITIONS
 from app.analysis.health_framework import load_framework
-from app.reporting import glossary, health_view, ml_tab, overview_tab, plots, tables, ui
-from app.reporting.advisor_tabs import render_advisor_tab, render_portfolio_tab
+from app.reporting import (discovery, glossary, health_view, ml_tab, overview_tab, plots,
+                           tables, ui)
+from app.reporting.advisor_tabs import (cached_advisor, render_advisor_tab,
+                                        render_portfolio_tab)
 from app.reporting.methodology_tab import render_methodology_tab
 from app.database.validation import validate_database
 from app.services import archive, quarterly
@@ -314,16 +316,34 @@ if not _tape_frame.empty and "score" in _tape_frame:
                          for t, v in zip(_top["ticker"], _top["score"])],
                         "Top financial health scores"))
 
-(tab_overview, tab_company, tab_compare, tab_screen, tab_map, tab_advisor, tab_portfolio,
- tab_ml, tab_method, tab_history, tab_db) = st.tabs(
-    ["🏠 Overview", "📈 Company", "⚖️ Compare", "🔎 Screener", "🗺️ Market map",
+(tab_overview, tab_discover, tab_company, tab_compare, tab_screen, tab_map, tab_advisor,
+ tab_portfolio, tab_ml, tab_method, tab_history, tab_db) = st.tabs(
+    ["🏠 Overview", "🃏 Discover", "📈 Company", "⚖️ Compare", "🔎 Screener", "🗺️ Market map",
      "💡 Quality & Value", "🩺 Portfolio", "🤖 ML prediction", "📘 Methodology", "🕘 History",
      "🗄️ Database"])
+
+
+def qv_frame() -> pd.DataFrame:
+    """The Quality & Value screen (shared cache entry with that tab); empty on failure."""
+    try:
+        return cached_advisor(DB_KEY, MARKER, PROVIDER,
+                              st.session_state.get("advisor_risk", "moderate"), ctx)
+    except AnalyzerError:
+        return pd.DataFrame()
+
 
 with tab_overview:
     overview_tab.render(companies, selected,
                         freshness=cached_price_freshness(PROVIDER, DB_KEY, MARKER),
-                        bands=[{"min": m, "label": label} for m, label, _ in ui.score_bands()])
+                        bands=[{"min": m, "label": label} for m, label, _ in ui.score_bands()],
+                        extra=lambda: discovery.render_rails(qv_frame()))
+
+with tab_discover:
+    _qv = qv_frame()
+    if _qv.empty:
+        st.info("No analysed companies yet.")
+    else:
+        discovery.render_discover(_qv)
 
 
 # ---------------------------------------------------------------------------- company tab
@@ -690,6 +710,10 @@ def render_company(analysis: StoredAnalysis) -> None:
                       ("Statements & ratios", "sec-financials"),
                       ("Red flags", "sec-flags")]))
     render_data_status(analysis.ticker)
+    qv = qv_frame()
+    qv_row = (qv[qv["ticker"] == analysis.ticker].iloc[0]
+              if not qv.empty and analysis.ticker in set(qv["ticker"]) else None)
+    discovery.render_price_check(qv_row)
     if check.get("status") in ("FAILED", "OVERRIDDEN"):
         (st.error if check["status"] == "FAILED" else st.info)(check.get("message", ""))
     if live:
@@ -789,6 +813,14 @@ def render_company(analysis: StoredAnalysis) -> None:
     if older:
         with st.expander(f"{len(older)} flag(s) in earlier years", expanded=not recent):
             html(flag_html(older))
+
+    if not qv.empty:
+        try:
+            peers = find_peers(ctx, analysis.ticker, 10,
+                               frame=cached_screen_frame(PROVIDER, DB_KEY, MARKER))
+        except AnalyzerError:
+            peers = []
+        discovery.render_similar(qv, analysis.ticker, peers)
 
     notes = analysis.summary.get("notes") or []
     if notes:
@@ -923,6 +955,9 @@ SCREEN_COLUMNS = {
 }
 
 with tab_screen:
+    _qv_screen = qv_frame()
+    if not _qv_screen.empty:
+        discovery.render_quick_screen(_qv_screen)
     html(ui.section("Stock screener", "filter all analysed companies", kind="data"))
     st.caption("Filter every analysed company with conditions joined by AND. Short names: "
                "roe, roa, roce, npm, de, pe, pb, cr, qr, piotroski, altman, beneish; text fields: "
