@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!--
+  Swipe card for the Discover tab (a Streamlit custom component, no build step).
+  Drag the card left (pass) or right (shortlist) with a finger or the mouse, or press the
+  left / right arrow keys. The chosen action is sent back to Python as
+  {action: "pass" | "like", ticker, nonce}; the nonce lets Python ignore a value it has
+  already handled (a component keeps returning its last value on every rerun).
+-->
+<style>
+  :root { --fsa-surface: #111827; --fsa-border: rgba(148,163,184,.14);
+          --fsa-border-strong: rgba(148,163,184,.26); }
+  html, body { margin: 0; padding: 0; background: transparent; color: #e5e9f0;
+    font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif; overflow: hidden; }
+  #stage { position: relative; padding: 6px 4px 4px; touch-action: pan-y; user-select: none; }
+  #card { position: relative; cursor: grab; will-change: transform;
+    transition: transform .28s cubic-bezier(.2,.8,.2,1), opacity .28s ease; }
+  #card.dragging { cursor: grabbing; transition: none; }
+  .stamp { position: absolute; top: 26px; z-index: 5; padding: 6px 14px; border-radius: 10px;
+    font-weight: 900; font-size: 26px; letter-spacing: .08em; opacity: 0; border: 4px solid;
+    pointer-events: none; transition: opacity .08s linear; }
+  #stamp-like { left: 22px; color: #26a69a; border-color: #26a69a; transform: rotate(-14deg); }
+  #stamp-pass { right: 22px; color: #ef5350; border-color: #ef5350; transform: rotate(14deg); }
+  #hint { display: flex; justify-content: space-between; font-size: 12.5px; color: #8b97a8;
+    margin: 10px 4px 2px; }
+  #hint b { color: #cfd8e3; }
+  .full #stamp-like { color: #8b97a8; border-color: #8b97a8; }
+</style>
+<style id="card-css"></style>
+</head>
+<body>
+<div id="stage">
+  <div id="card"><div id="stamp-like" class="stamp">SHORTLIST</div>
+    <div id="stamp-pass" class="stamp">PASS</div><div id="content"></div></div>
+  <div id="hint"><span>&larr; drag left or press <b>&larr;</b> to pass</span>
+    <span id="hint-right">drag right or press <b>&rarr;</b> to shortlist &rarr;</span></div>
+</div>
+<script>
+(function () {
+  const THRESHOLD = 110;            // px of horizontal drag that counts as a swipe
+  const card = document.getElementById("card");
+  const stage = document.getElementById("stage");
+  const likeStamp = document.getElementById("stamp-like");
+  const passStamp = document.getElementById("stamp-pass");
+  let args = {}, startX = 0, startY = 0, dx = 0, dragging = false, locked = false, lastKey = "";
+
+  function send(type, extra) {
+    window.parent.postMessage(Object.assign({isStreamlitMessage: true, type: type}, extra), "*");
+  }
+  function setHeight() {
+    send("streamlit:setFrameHeight", {height: Math.ceil(stage.getBoundingClientRect().height) + 8});
+  }
+  function paint(x) {
+    const rot = Math.max(-18, Math.min(18, x / 14));
+    card.style.transform = "translateX(" + x + "px) rotate(" + rot + "deg)";
+    const p = Math.min(Math.abs(x) / THRESHOLD, 1);
+    likeStamp.style.opacity = x > 0 ? p : 0;
+    passStamp.style.opacity = x < 0 ? p : 0;
+  }
+  function reset() { dx = 0; paint(0); card.style.opacity = 1; }
+
+  function decide(action) {
+    if (locked || !args.ticker) return;
+    if (action === "like" && !args.can_like) { reset(); return; }   // shortlist full
+    locked = true;
+    const off = (action === "like" ? 1 : -1) * (window.innerWidth + 200);
+    card.classList.remove("dragging");
+    paint(off);
+    card.style.opacity = 0;
+    setTimeout(function () {
+      send("streamlit:setComponentValue", {dataType: "json",
+        value: {action: action, ticker: args.ticker, nonce: Date.now() + Math.random()}});
+    }, 220);
+  }
+
+  // ---- pointer (mouse, touch, pen)
+  card.addEventListener("pointerdown", function (e) {
+    if (locked) return;
+    dragging = true; startX = e.clientX; startY = e.clientY; dx = 0;
+    card.classList.add("dragging");
+    card.setPointerCapture(e.pointerId);
+  });
+  card.addEventListener("pointermove", function (e) {
+    if (!dragging) return;
+    dx = e.clientX - startX;
+    if (Math.abs(e.clientY - startY) > Math.abs(dx) * 1.5 && Math.abs(dx) < 12) return; // vertical scroll
+    paint(dx);
+  });
+  function release() {
+    if (!dragging) return;
+    dragging = false;
+    card.classList.remove("dragging");
+    if (dx > THRESHOLD) decide("like");
+    else if (dx < -THRESHOLD) decide("pass");
+    else reset();
+  }
+  card.addEventListener("pointerup", release);
+  card.addEventListener("pointercancel", release);
+
+  // ---- arrow keys: inside the frame, and on the app page while this card is visible
+  function onKey(e) {
+    const tag = (e.target && e.target.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || (e.target && e.target.isContentEditable)) return;
+    const frame = window.frameElement;
+    if (frame && frame.offsetParent === null) return;         // Discover tab not visible
+    if (e.key === "ArrowRight") { e.preventDefault(); decide("like"); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); decide("pass"); }
+  }
+  document.addEventListener("keydown", onKey);
+  try {                                    // same-origin component frame: listen on the app too
+    const host = window.parent;
+    if (host.__fsaSwipeKey) host.document.removeEventListener("keydown", host.__fsaSwipeKey);
+    host.__fsaSwipeKey = onKey;
+    host.document.addEventListener("keydown", onKey);
+  } catch (err) { /* cross-origin: keys work after clicking the card */ }
+
+  // ---- render from Streamlit
+  window.addEventListener("message", function (event) {
+    const data = event.data || {};
+    if (data.type !== "streamlit:render") return;
+    args = data.args || {};
+    const key = args.ticker + "|" + args.can_like;
+    if (key !== lastKey) {                 // a new card (or shortlist state): redraw
+      lastKey = key;
+      document.getElementById("card-css").textContent = args.css || "";
+      document.getElementById("content").innerHTML = args.card || "";
+      stage.classList.toggle("full", !args.can_like);
+      document.getElementById("hint-right").innerHTML = args.can_like
+        ? "drag right or press <b>&rarr;</b> to shortlist &rarr;"
+        : "shortlist full (5) &mdash; remove one to add more";
+      locked = false;
+      reset();
+    }
+    setHeight();
+  });
+  window.addEventListener("resize", setHeight);
+  send("streamlit:componentReady", {apiVersion: 1});
+})();
+</script>
+</body>
+</html>

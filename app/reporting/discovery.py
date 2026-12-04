@@ -19,16 +19,21 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from pathlib import Path
 from html import escape
 from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from app.reporting import ui
 
 CARDS_PER_PAGE = 5
+# Drag / arrow-key swipe card (plain HTML + JS custom component, see its index.html).
+_SWIPE_CARD = components.declare_component(
+    "fsa_swipe_card", path=str(Path(__file__).parent / "components" / "swipe_card"))
 TYPICAL_BAND = 0.20          # +/-20 % around the model value = "typical" (the screen's margin of safety)
 VAL_COLORS = {"Undervalued": "#26a69a", "Fairly valued": "#8b97a8", "Overvalued": "#f9a825",
               "Not enough data": "#5d6b7e"}
@@ -169,6 +174,28 @@ def discover_order(frame: pd.DataFrame, seed: int = 7) -> list[str]:
     rng = np.random.default_rng(seed)
     rng.shuffle(tickers)
     return tickers
+
+
+def apply_swipe(state: dict[str, Any], event: Any, current: str | None,
+                max_shortlist: int = 5) -> bool:
+    """Apply a swipe event from the card component once. The component keeps returning its
+    last value on every rerun, so an event is applied only if its nonce is new and it is
+    for the card on screen. Returns True when the state changed."""
+    if not isinstance(event, dict) or event.get("nonce") is None:
+        return False
+    if event["nonce"] == state.get("last_nonce"):
+        return False
+    state["last_nonce"] = event["nonce"]          # handled (or stale): never re-apply
+    ticker, action = event.get("ticker"), event.get("action")
+    if not current or ticker != current or action not in ("pass", "like"):
+        return False
+    if action == "like":
+        if len(state["shortlist"]) >= max_shortlist:
+            return False
+        if ticker not in state["shortlist"]:
+            state["shortlist"].append(ticker)
+    state["seen"].append(ticker)
+    return True
 
 
 def compare_table(frame: pd.DataFrame, tickers: list[str]) -> pd.DataFrame:
@@ -376,8 +403,15 @@ def render_discover(frame: pd.DataFrame, max_shortlist: int = 5) -> None:
                 st.rerun()
         else:
             row = frame[frame["ticker"] == remaining[0]].iloc[0]
-            st.caption(f"Card {len(deck) - len(remaining) + 1} of {len(deck)} matching companies")
-            _html(swipe_card_html(row))
+            st.caption(f"Card {len(deck) - len(remaining) + 1} of {len(deck)} matching companies"
+                       " · drag the card or use the arrow keys")
+            full = len(state["shortlist"]) >= max_shortlist
+            event = _SWIPE_CARD(card=swipe_card_html(row),
+                                css=CSS.replace("<style>", "").replace("</style>", ""),
+                                ticker=row["ticker"], can_like=not full,
+                                key="discover_swipe", default=None)
+            if apply_swipe(state, event, row["ticker"], max_shortlist):
+                st.rerun()
             b1, b2, b3, b4 = st.columns(4)
             if b1.button("✕ Pass", key="disc_pass", width="stretch"):
                 state["seen"].append(row["ticker"])
@@ -388,7 +422,6 @@ def render_discover(frame: pd.DataFrame, max_shortlist: int = 5) -> None:
                 st.rerun()
             b3.button("↗ Open", key="disc_open", width="stretch", on_click=_open,
                       args=(row["ticker"],), help="Select it for the Company tab")
-            full = len(state["shortlist"]) >= max_shortlist
             if b4.button("★ Shortlist", key="disc_like", type="primary", width="stretch",
                          disabled=full, help="Up to 5 - the Compare tab's limit"):
                 state["seen"].append(row["ticker"])
