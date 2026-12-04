@@ -319,6 +319,8 @@ CSS = """<style>
   border-color: rgba(239,83,80,.55) !important;}
 .st-key-disc_like .stButton > button, .st-key-disc_like button {background: linear-gradient(135deg,
   #26a69a, #1e8c7e) !important; border: none !important; color: #fff !important;}
+[class*="st-key-slrm_"] button p {display: none;}
+[class*="st-key-slrm_"] button {padding: 0 .55rem; border-radius: 999px;}
 /* ---------- price check (ixigo / fare tracker) ---------- */
 .fsa-meter {margin: .45rem 0 .2rem; position: relative; height: 12px; border-radius: 999px;
   background: linear-gradient(90deg, #26a69a 0 33.3%, #5d6b7e 33.3% 66.6%, #f9a825 66.6% 100%);}
@@ -584,9 +586,11 @@ def render_discover(frame: pd.DataFrame, max_shortlist: int = 5) -> None:
                         f'</div><span class="sc" style="background:{ui.score_color(score)}">'
                         f'{"N/A" if score is None else f"{score:.0f}"}</span></div>',
                         unsafe_allow_html=True)
-            if c2.button(":material/close:", key=f"disc_rm_{t}", help="Remove"):
-                state["shortlist"].remove(t)
-                st.rerun()
+            with c2.container(key="slrm_" + re.sub(r"[^A-Za-z0-9_-]", "_", t)):
+                if st.button("Remove", key=f"disc_rm_{t}", icon=":material/close:",
+                             help=f"Remove {t} from the shortlist"):
+                    state["shortlist"].remove(t)
+                    st.rerun()
         if len(state["shortlist"]) >= 2:
             st.button("Compare shortlist", key="disc_compare", type="primary", width="stretch",
                       icon=":material/compare_arrows:", on_click=_go_compare,

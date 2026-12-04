@@ -896,13 +896,16 @@ with tab_compare:
     if col_c.button("Compare", type="primary", disabled=len(chosen) < 2, width="stretch"):
         try:
             st.session_state["comparison"] = compare_companies(
-                ctx, chosen, int(fiscal_year) if use_year else None)
+                ctx, chosen, int(fiscal_year) if use_year else None, write_outputs=False,
+                save_required=False)
         except AnalyzerError as exc:
             st.session_state.pop("comparison", None)
             st.error(str(exc))
     report = st.session_state.get("comparison")
     if report is not None:
-        st.markdown(f"**Comparison #{report.comparison_run_id}** · status `{report.status}` · "
+        run_label = (f"Comparison #{report.comparison_run_id}" if report.comparison_run_id
+                     else "Comparison (not saved to history)")
+        st.markdown(f"**{run_label}** · status `{report.status}` · "
                     f"currency `{report.currency_compatibility}` · periods "
                     f"`{report.period_alignment}`")
         for warning in report.warnings:

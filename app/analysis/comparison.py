@@ -235,9 +235,13 @@ def _assess(included: list[CompanySnapshot], warnings: list[str]) -> tuple[str, 
 
 
 def compare_companies(ctx: AppContext, raw_tickers: Sequence[str],
-                      fiscal_year: int | None = None, write_outputs: bool = True) -> \
-        ComparisonReport:
-    """Compare stored analysis results; persists the run and its results."""
+                      fiscal_year: int | None = None, write_outputs: bool = True,
+                      save_required: bool = True) -> ComparisonReport:
+    """Compare stored analysis results; persists the run and its results.
+
+    ``save_required=False`` (dashboard): the comparison is shown even if the database does
+    not accept the write (e.g. a read-only or busy hosted database); the report then has
+    no run id and says it was not saved. The CLI keeps the strict default."""
     tickers, warnings = validate_tickers(raw_tickers)
     with ctx.db.session_scope() as session:
         snapshots = [_load_snapshot(session, t, fiscal_year) for t in tickers]
@@ -275,7 +279,16 @@ def compare_companies(ctx: AppContext, raw_tickers: Sequence[str],
     status = RUN_SUCCESS if len(included) == len(tickers) else RUN_PARTIAL
     report = ComparisonReport(0, status, tickers, snapshots, currency_status, alignment,
                               selected, warnings)
-    report.comparison_run_id = _persist(ctx, report, configuration)
+    try:
+        report.comparison_run_id = _persist(ctx, report, configuration)
+    except Exception as exc:  # noqa: BLE001 - only swallowed when saving is optional
+        if save_required:
+            raise
+        report.comparison_run_id = None
+        report.warnings.append("This comparison was not saved to the run history (the "
+                               "database did not accept the write); the results below are "
+                               "complete.")
+        logger.warning("Comparison not persisted", extra={"error": str(exc), "tickers": tickers})
     if write_outputs:
         report.exports = export_comparison(ctx, report)
         report.charts = draw_comparison_charts(ctx, report)
